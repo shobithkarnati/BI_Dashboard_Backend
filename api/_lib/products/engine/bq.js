@@ -98,6 +98,6 @@ export function createBigQuery({ project, fetchImpl = googleFetch } = {}) {
 
   return {
     q: async (sql, params, types) => (await run(sql, params, types, SCOPES.bigquery)).rows,
-    dml: async (sql, params) => (await run(sql, params, undefined, SCOPES.bigqueryEdit)).affected,
+    dml: async (sql, params, types) => (await run(sql, params, types, SCOPES.bigqueryEdit)).affected,
   };
 }

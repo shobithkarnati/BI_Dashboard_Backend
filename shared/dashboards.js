@@ -13,6 +13,8 @@
 export const DASHBOARDS = [
   { id: 'advisor', label: 'Advisors' },
   { id: 'bookings', label: 'Bookings' },
+  { id: 'utilization', label: 'Advisor Utilization' },
+  { id: 'utilization_edit', label: 'Advisor Utilization: edit', grantOnly: true, implies: 'utilization', hint: 'Can save shift, incentive and package-band changes to BigQuery (includes viewing it)' },
   { id: 'partners', label: 'Partners' },
   { id: 'users', label: 'Users' },
   { id: 'products', label: 'Product Management' },

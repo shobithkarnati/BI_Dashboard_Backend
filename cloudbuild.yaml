@@ -1,0 +1,22 @@
+# Cloud Build: every push to main builds the image and deploys it to Cloud Run (service bi-backend).
+# Run by the Cloud Build trigger "bi-backend-deploy" (asia-south1). No secrets here: the service keeps its own
+# environment variables and service account; `gcloud run deploy --image` changes only the image.
+substitutions:
+  _REGION: asia-south1
+  _SERVICE: bi-backend
+  _REPO: bi-backend
+options:
+  logging: CLOUD_LOGGING_ONLY # needed when the trigger runs as its own service account
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$COMMIT_SHA', '.']
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$COMMIT_SHA']
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: ['run', 'deploy', '${_SERVICE}', '--image', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$COMMIT_SHA', '--region', '${_REGION}', '--quiet']
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$COMMIT_SHA'
