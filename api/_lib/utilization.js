@@ -154,3 +154,44 @@ export async function unknownPackages(q, ds, ids) {
   const known = new Set(rows.map((r) => r.id));
   return ids.filter((id) => !known.has(id));
 }
+
+/** Name and current bands of these packages, as { id, name, bands } rows (bands is null when the package has none yet). */
+export async function packageInfo(q, ds, ids) {
+  if (!ids.length) return new Map();
+  const rows = await q(
+    `SELECT CAST(a.package_details_id AS STRING) AS id, a.package_name AS name, b.bands_per_booking AS bands
+     FROM \`${ds}.all_packages\` a LEFT JOIN \`${ds}.package_bands\` b ON b.package_id = CAST(a.package_details_id AS STRING)
+     WHERE CAST(a.package_details_id AS STRING) IN UNNEST(@ids)`,
+    { ids }, { ids: ['STRING'] },
+  );
+  return new Map(rows.map((r) => [String(r.id), { name: r.name, bands: r.bands ?? null }]));
+}
+
+/**
+ * What a checked save changed, as change-log entries (api/_lib/changeLog.js). `info` is packageInfo() read before the save,
+ * so each package shows its old and new bands.
+ */
+export function changeEntries(save, { by, today, info = new Map() }) {
+  const out = [];
+  if (save.shift) {
+    const x = save.shift;
+    out.push({
+      by, entityType: 'shift_settings', entityId: today, field: 'row', op: 'SET', newValue: x,
+      label: `Shift rules from ${today}: ${x.bandMinutes}-minute bands, ${x.shiftHours}-hour shift, ${x.lunchBands} lunch and ${x.bufferBands} buffer bands, target ${x.targetBands} bands, incentive after band ${x.incentiveAfterBands}`,
+    });
+  }
+  if (save.slabs) {
+    const list = save.slabs.map((x) => `band ${x.fromBand}${x.toBand ? `-${x.toBand}` : '+'}: ${x.rate}`).join(', ');
+    out.push({ by, entityType: 'incentive_rates', entityId: today, field: 'row', op: 'SET', newValue: save.slabs, label: `Incentive slabs from ${today}: ${list}` });
+  }
+  const label = (id) => `${info.get(id)?.name ?? 'Package'} (${id})`;
+  for (const [id, bands] of save.bands ?? []) {
+    const old = info.get(id)?.bands ?? null;
+    out.push({ by, entityType: 'package', entityId: id, field: 'bands_per_booking', op: old === null ? 'ADD' : 'SET', oldValue: old, newValue: bands, label: `${label(id)}: ${old ?? 'no bands'} -> ${bands} bands per booking` });
+  }
+  for (const id of save.clear ?? []) {
+    const old = info.get(id)?.bands ?? null;
+    out.push({ by, entityType: 'package', entityId: id, field: 'bands_per_booking', op: 'DELETE', oldValue: old, label: `${label(id)}: ${old ?? 'no bands'} -> removed (not counted)` });
+  }
+  return out;
+}

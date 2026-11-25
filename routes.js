@@ -7,6 +7,8 @@ import adminUsers from './api/admin/users.js';
 import advisorData from './api/advisor/data.js';
 import advisorDistance from './api/advisor/distance.js';
 import bookings from './api/bookings/index.js';
+import hubsData from './api/hubs/data.js';
+import hubsSave from './api/hubs/save.js';
 import mePermissions from './api/me/permissions.js';
 import partnersAccount from './api/partners/account.js';
 import partnersSheets from './api/partners/sheets.js';
@@ -26,6 +28,8 @@ export const ROUTES = {
   'advisor/data': advisorData,
   'advisor/distance': advisorDistance,
   bookings,
+  'hubs/data': hubsData,
+  'hubs/save': hubsSave,
   'me/permissions': mePermissions,
   'partners/account': partnersAccount,
   'partners/sheets': partnersSheets,

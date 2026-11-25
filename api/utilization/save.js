@@ -9,7 +9,8 @@ import { guard } from '../_lib/guard.js';
 import { send } from '../_lib/respond.js';
 import { tableUrl, rowCache } from '../_lib/bigquery.js';
 import { createBigQuery } from '../_lib/products/engine/bq.js';
-import { checkSave, saveScript, unknownPackages, istToday, SaveError } from '../_lib/utilization.js';
+import { logChanges } from '../_lib/changeLog.js';
+import { checkSave, saveScript, unknownPackages, packageInfo, changeEntries, istToday, SaveError } from '../_lib/utilization.js';
 import { UTILIZATION_TABLES } from './data.js';
 
 export function createSaveHandler({ guardFn = guard, bigQuery = createBigQuery, now = () => Date.now(), env = process.env } = {}) {
@@ -28,10 +29,14 @@ export function createSaveHandler({ guardFn = guard, bigQuery = createBigQuery, 
       const unknown = await unknownPackages(q, ds, (save.bands ?? []).map(([id]) => id));
       if (unknown.length) throw new SaveError(`These packages are not in all_packages: ${unknown.slice(0, 10).join(', ')}.`);
 
+      // The packages as they are now, so the change log can show old and new bands (best effort: the save does not depend on it).
+      const touched = [...(save.bands ?? []).map(([id]) => id), ...(save.clear ?? [])];
+      const info = await packageInfo(q, ds, touched).catch(() => new Map());
       const today = istToday(now());
       const by = String(claims.email || claims.uid || 'unknown').slice(0, 120);
       const { sql, params, types } = saveScript(ds, save, { today, by });
       await dml(sql, params, types);
+      await logChanges(changeEntries(save, { by, today, info }), { env, bigQuery });
 
       // The next read must show what was just saved, not the cached rows.
       for (const table of Object.values(UTILIZATION_TABLES)) rowCache.clear(tableUrl(BQ_PROJECT_ID, BQ_UTILIZATION_DATASET, table));

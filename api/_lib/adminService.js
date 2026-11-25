@@ -2,7 +2,7 @@
  * The admin page's rules, with the Firebase Auth and Firestore calls injected so every rule can be
  * tested without a network. Nothing here trusts the browser: ids and dashboard lists are validated
  * again, an admin cannot lock themselves or the last active admin out, and every change is written to
- * the audit log.
+ * the audit log and the dashboard change log.
  * Accounts are never created here: sign-in is Microsoft only, and a person's account is made by their
  * first Microsoft sign-in (with no dashboards until an admin grants them).
  * After a disable, delete or sign-out, the guard's cached account status and the cached grant for that
@@ -12,6 +12,7 @@
 import { DASHBOARDS, AUTH_EMAIL_DOMAIN, normalizeIdentity, getDashboards } from './authorize.js';
 import { mergeGrants } from './access.js';
 import { forgetAccount as forgetCachedAccount } from './guard.js';
+import { logChange } from './changeLog.js';
 
 /** An error whose message is safe to show the admin. */
 export class AdminError extends Error {
@@ -32,7 +33,7 @@ export function parseDashboards(value) {
 /** How an account is shown: the User ID for `@bluewheel.app` accounts, otherwise the full email. */
 const displayId = (email) => (email.endsWith(`@${AUTH_EMAIL_DOMAIN}`) ? email.slice(0, -(AUTH_EMAIL_DOMAIN.length + 1)) : email);
 
-export function createAdminService({ identity, access, env = process.env, forgetAccount = forgetCachedAccount }) {
+export function createAdminService({ identity, access, env = process.env, forgetAccount = forgetCachedAccount, changeLog = logChange }) {
   /** Clears what the guard remembers about this user (account status, dashboard grant). */
   const forget = (target) => {
     forgetAccount(target.uid);
@@ -51,7 +52,16 @@ export function createAdminService({ identity, access, env = process.env, forget
     return users.some((u) => u.uid !== uid && !u.disabled && effective(u.email, grants).includes('admin'));
   }
 
-  const log = (actor, action, target, detail) => access.writeAudit({ actor: actor.email, action, target, detail });
+  // Every admin change goes to the admin page's audit list and to the dashboard change log (BigQuery).
+  const FIELDS = { 'access.update': 'dashboards', 'user.disable': 'disabled', 'user.enable': 'disabled', 'user.revoke-sessions': 'sessions', 'user.delete': 'row' };
+  const log = async (actor, action, target, detail) => {
+    await access.writeAudit({ actor: actor.email, action, target, detail });
+    const newValue = { 'access.update': String(detail ?? '').replace(/^dashboards:\s*/, ''), 'user.disable': 'true', 'user.enable': 'false', 'user.revoke-sessions': 'signed out everywhere' }[action] ?? null;
+    await changeLog({
+      by: actor.email, entityType: 'user', entityId: target, field: FIELDS[action] ?? 'row', op: action === 'user.delete' ? 'DELETE' : 'SET', newValue,
+      label: detail ? `${action} ${target} (${detail})` : `${action} ${target}`,
+    }, { env });
+  };
 
   async function load(uid) {
     if (typeof uid !== 'string' || !uid) throw new AdminError('Missing user.');
