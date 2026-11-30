@@ -1,11 +1,11 @@
 /**
- * GET /api/hubs/data   (Advisors dashboard, Hubs page)
+ * GET /api/hubs/data   (Hub Management dashboard)
  *
  * Reads the hubs and the advisor-to-hub rows from the Advisor Utilization dataset (BQ_UTILIZATION_DATASET) straight
  * from BigQuery (tabledata.list, no SQL, needs only BigQuery Data Viewer) and answers { hubs, advisors }, each a list
  * of { column: value } rows (every value a string), with only the columns the page uses (no phone numbers).
  * Table names are fixed here, never client input. Needs the
- * `advisor` dashboard permission; changing anything needs `hubs_edit` (see save.js).
+ * `hubs` dashboard permission; changing anything needs `hubs_edit` (see save.js).
  */
 
 import { guard } from '../_lib/guard.js';
@@ -21,7 +21,7 @@ export const HUB_TABLES = {
 };
 
 export default async function handler(req, res) {
-  if (!(await guard(req, res, 'advisor'))) return;
+  if (!(await guard(req, res, 'hubs'))) return;
 
   const { BQ_PROJECT_ID, BQ_UTILIZATION_DATASET } = process.env;
   if (!BQ_PROJECT_ID || !BQ_UTILIZATION_DATASET) return send(res, 500, { error: 'Hub Management is not configured on the server.' });

@@ -29,12 +29,19 @@ export async function getSchema(url, what) {
   return fields;
 }
 
+/** When the table last changed and how many rows it has: a metadata call, free and fast (no query job). */
+export async function getTableMeta(url, what) {
+  const meta = await googleGet(`${url}?fields=lastModifiedTime,numRows,type`, SCOPES.bigquery, what);
+  return { lastModifiedTime: String(meta.lastModifiedTime ?? ''), numRows: String(meta.numRows ?? '') };
+}
+
 /**
  * Every page of raw rows (`row.f` cell arrays, REST string values). Cached briefly per table URL
- * (rowCache); the returned array is shared, so callers only read it.
+ * (rowCache); the returned array is shared, so callers only read it. `cacheKey` replaces the URL as the cache key: a caller that
+ * includes the table's last-modified time gets a fresh read the moment the table changes, on any server instance.
  */
-export function readRawRows(url, what) {
-  return rowCache.get(url, () => fetchRawRows(url, what));
+export function readRawRows(url, what, cacheKey = url) {
+  return rowCache.get(cacheKey, () => fetchRawRows(url, what));
 }
 
 async function fetchRawRows(url, what) {

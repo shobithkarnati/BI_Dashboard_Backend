@@ -12,13 +12,16 @@
  */
 export const DASHBOARDS = [
   { id: 'advisor', label: 'Advisors' },
+  { id: 'hubs', label: 'Hub Management' },
   { id: 'bookings', label: 'Bookings' },
   { id: 'utilization', label: 'Advisor Utilization' },
   { id: 'utilization_edit', label: 'Advisor Utilization: edit', grantOnly: true, implies: 'utilization', hint: 'Can save shift, incentive and package-band changes to BigQuery (includes viewing it)' },
-  { id: 'hubs_edit', label: 'Hub Management: edit', grantOnly: true, implies: 'advisor', hint: 'Can add and edit hubs and move advisors between hubs (includes viewing the Advisors dashboard)' },
+  { id: 'hubs_edit', label: 'Hub Management: edit', grantOnly: true, implies: 'hubs', hint: 'Can add and edit hubs and move advisors between hubs (includes viewing Hub Management)' },
+  { id: 'hiring', label: 'Hiring' },
+  { id: 'hiring_edit', label: 'Hiring: edit', grantOnly: true, implies: 'hiring', hint: 'Can add, edit and delete requirements, candidates, interview rounds and interviews (includes viewing Hiring)' },
   { id: 'partners', label: 'Partners' },
   { id: 'users', label: 'Customers' },
-  { id: 'products', label: 'Product Management' },
+  { id: 'products', label: 'Product & Pricing' },
   { id: 'products_edit', label: 'Product Management: edit', grantOnly: true, implies: 'products', hint: 'Can save and undo changes in Product Management (includes viewing it)' },
   { id: 'admin', label: 'Admin', admin: true, hint: 'Can manage users and access' },
 ];
