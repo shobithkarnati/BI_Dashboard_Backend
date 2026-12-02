@@ -11,6 +11,8 @@ export const SCOPES = {
   // Product Management saves its changes to the pricing_control dataset (never to zmater); reads still use the read-only scope.
   bigqueryEdit: 'https://www.googleapis.com/auth/bigquery',
   sheets: 'https://www.googleapis.com/auth/spreadsheets.readonly',
+  // The Hiring dashboard saves to its own Google Sheet.
+  sheetsEdit: 'https://www.googleapis.com/auth/spreadsheets',
   identity: 'https://www.googleapis.com/auth/identitytoolkit',
   datastore: 'https://www.googleapis.com/auth/datastore',
 };

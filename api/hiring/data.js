@@ -1,70 +1,49 @@
 /**
  * GET /api/hiring/data   (Hiring dashboard)
  *
- * Reads the five Hiring tables from the Hiring dataset (BQ_HIRING_DATASET) straight from BigQuery (tabledata.list, no SQL,
- * needs only BigQuery Data Viewer) and answers { version, hiring, positions, candidate_info, interview_details, screening_calls },
- * each table a list of { column: value } rows (every value a string, empty when not set). Table and column names are fixed in
- * api/_lib/hiring.js, never client input. The candidates table is required; another table that cannot be read comes back as null.
+ * Reads the Hiring tabs of the hiring Google Sheet (HIRING_SPREADSHEET_ID) in one call and answers
+ * { version, hiring, positions, candidate_info, interview_details, screening_calls }, each a list of { column: value } rows (every
+ * value a string, empty when not set; dates YYYY-MM-DD, times HH:MM, however they were typed in the sheet). Tab and column names are
+ * fixed in api/_lib/hiring.js, never client input. The candidates tab is required; another tab that does not exist comes back as null.
  *
- * `version` says what the tables looked like (the last-modified time of each). GET /api/hiring/data?version=1 answers just
- * { version }: a metadata call that costs nothing, which the page asks every minute and only reads the tables again when it changed.
- * The same time is part of the cache key of each table's rows, so a changed table is read again at once on every server instance.
+ * `version` is a fingerprint of what the tabs hold. GET /api/hiring/data?version=1 answers just { version }, which the page asks every
+ * minute and only loads everything again when it changed. Reads are shared and cached for 45 s (a save clears the cache), so a change
+ * typed into the sheet by hand shows up within about a minute.
  * Needs the `hiring` dashboard permission; changing anything needs `hiring_edit` (see save.js).
  */
 
 import { guard } from '../_lib/guard.js';
 import { send } from '../_lib/respond.js';
 import { toHttpError } from '../_lib/google.js';
-import { tableUrl, getSchema, getTableMeta, readRawRows, rowCache } from '../_lib/bigquery.js';
-import { convertCell } from '../advisor/data.js';
-import { HIRING_TABLES } from '../_lib/hiring.js';
+import { HIRING_TABLES, HiringError } from '../_lib/hiring.js';
+import { getHiringSheets } from '../_lib/hiringSheet.js';
 
-const lastKeys = new Map(); // table url -> the cache key of its latest read, so an outdated read is dropped and the cache does not grow
+const KEY = { hiring: 'candidate_id', positions: 'role', candidate_info: 'candidate_id', interview_details: 'candidate_id', screening_calls: 'candidate_id' };
 
-export default async function handler(req, res) {
-  if (!(await guard(req, res, 'hiring'))) return;
+export function createDataHandler({ guardFn = guard, sheetsFor = getHiringSheets, env = process.env } = {}) {
+  return async function handler(req, res) {
+    if (!(await guardFn(req, res, 'hiring'))) return;
 
-  const { BQ_PROJECT_ID, BQ_HIRING_DATASET } = process.env;
-  if (!BQ_PROJECT_ID || !BQ_HIRING_DATASET) return send(res, 500, { error: 'The Hiring dashboard is not configured on the server.' });
+    const spreadsheetId = env.HIRING_SPREADSHEET_ID;
+    if (!spreadsheetId) return send(res, 500, { error: 'The Hiring dashboard is not configured on the server.' });
 
-  try {
-    const urlOf = ({ table }) => tableUrl(BQ_PROJECT_ID, BQ_HIRING_DATASET, table);
-    // When each table last changed (null for one that does not exist or cannot be read).
-    const metas = Object.fromEntries(await Promise.all(Object.entries(HIRING_TABLES).map(async ([key, spec]) => {
-      try {
-        return [key, await getTableMeta(urlOf(spec), `${key} table`)];
-      } catch (err) {
-        if (key === 'hiring') throw err;
-        return [key, null];
-      }
-    })));
-    const version = Object.keys(HIRING_TABLES).map((key) => `${metas[key]?.lastModifiedTime ?? '0'}:${metas[key]?.numRows ?? '0'}`).join('|');
-    if (String(req.query?.version ?? '') === '1') return send(res, 200, { version });
-
-    const read = async (key, spec) => {
-      const url = urlOf(spec);
-      const cacheKey = `${url}@${metas[key]?.lastModifiedTime ?? ''}`;
-      const previous = lastKeys.get(url);
-      if (previous && previous !== cacheKey) rowCache.clear(previous);
-      lastKeys.set(url, cacheKey);
-      const fields = await getSchema(url, `${key} table`);
-      const raw = await readRawRows(url, `${key} table`, cacheKey);
-      return raw.map((cells) => Object.fromEntries(fields.flatMap((field, i) => (spec.columns.includes(field.name) ? [[field.name, convertCell(field, cells[i])]] : []))));
-    };
-    // The candidates table is required. The others are optional, as in the original dashboard: one that cannot be read comes back
-    // as null and the page works without it (openings show "-", no candidate details, stages as stored, no screening calls).
-    const entries = await Promise.all(Object.entries(HIRING_TABLES).map(async ([key, spec]) => {
-      if (key === 'hiring') return [key, await read(key, spec)];
-      try {
-        return [key, await read(key, spec)];
-      } catch (err) {
-        console.warn(`Hiring: could not read the ${key} table:`, err?.message || err);
-        return [key, null];
-      }
-    }));
-    return send(res, 200, { version, ...Object.fromEntries(entries) });
-  } catch (err) {
-    const [status, error] = toHttpError(err);
-    return send(res, status, { error });
-  }
+    try {
+      const { tabs, version } = await sheetsFor(spreadsheetId).read();
+      if (!tabs.hiring) throw new HiringError('The hiring sheet has no "candidates" tab.', 404);
+      if (String(req.query?.version ?? '') === '1') return send(res, 200, { version });
+      const answer = Object.fromEntries(Object.entries(HIRING_TABLES).map(([key, spec]) => {
+        const tab = tabs[key];
+        if (!tab) return [key, null];
+        const rows = tab.rows.filter((r) => String(r.data[KEY[key]] ?? '').trim() !== '');
+        return [key, rows.map((r) => Object.fromEntries(spec.columns.map((c) => [c, r.data[c] ?? ''])))];
+      }));
+      return send(res, 200, { version, ...answer });
+    } catch (err) {
+      if (err instanceof HiringError) return send(res, err.status, { error: err.message });
+      const [status, error] = toHttpError(err);
+      return send(res, status, { error });
+    }
+  };
 }
+
+export default createDataHandler();
