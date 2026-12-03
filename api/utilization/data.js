@@ -1,9 +1,9 @@
 /**
  * GET /api/utilization/data   (Advisor Utilization dashboard)
  *
- * Reads the seven tables of the Advisor Utilization dataset straight from BigQuery (tabledata.list, no SQL,
+ * Reads the tables of the Advisor Utilization dataset straight from BigQuery (tabledata.list, no SQL,
  * needs only BigQuery Data Viewer) and answers { advisors, hubs, bookings, packages, packageBands,
- * shiftSettings, incentiveRates }, each a list of { column: value } rows (every value a string).
+ * shiftSettings, incentiveRates, attendance }, each a list of { column: value } rows (every value a string).
  * The project comes from BQ_PROJECT_ID, the dataset from BQ_UTILIZATION_DATASET; table names are fixed
  * here, never client input. Needs the `utilization` dashboard permission.
  */
@@ -23,7 +23,11 @@ export const UTILIZATION_TABLES = {
   packageBands: 'package_bands',
   shiftSettings: 'shift_settings',
   incentiveRates: 'incentive_rates',
+  attendance: 'advisor_attendance',
 };
+
+/** Tables the page can do without: until they are created the answer holds an empty list. */
+const OPTIONAL = new Set(['attendance']);
 
 export default async function handler(req, res) {
   if (!(await guard(req, res, 'utilization'))) return;
@@ -35,11 +39,17 @@ export default async function handler(req, res) {
 
   try {
     const entries = await Promise.all(Object.entries(UTILIZATION_TABLES).map(async ([key, table]) => {
+      try {
       const url = tableUrl(BQ_PROJECT_ID, BQ_UTILIZATION_DATASET, table);
       const fields = await getSchema(url, `${key} table`);
       const raw = await readRawRows(url, `${key} table`);
       const rows = raw.map((cells) => Object.fromEntries(fields.map((field, i) => [field.name, convertCell(field, cells[i])])));
       return [key, rows];
+      } catch (err) {
+        if (!OPTIONAL.has(key)) throw err;
+        console.error(`Optional table ${table} could not be read:`, err?.message || err);
+        return [key, []];
+      }
     }));
     return send(res, 200, Object.fromEntries(entries));
   } catch (err) {

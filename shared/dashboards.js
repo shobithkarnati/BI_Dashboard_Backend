@@ -15,6 +15,7 @@ export const DASHBOARDS = [
   { id: 'hubs', label: 'Hub Management' },
   { id: 'bookings', label: 'Bookings' },
   { id: 'utilization', label: 'Advisor Utilization' },
+  { id: 'utilization_attendance', label: 'Advisor Utilization: attendance', grantOnly: true, implies: 'utilization', hint: 'Can see the Attendance tab and the attendance notes on the Utilization page (includes viewing Advisor Utilization). Changing attendance also needs the Advisor Utilization edit permission' },
   { id: 'utilization_edit', label: 'Advisor Utilization: edit', grantOnly: true, implies: 'utilization', hint: 'Can save shift, incentive and package-band changes to BigQuery (includes viewing it)' },
   { id: 'hubs_edit', label: 'Hub Management: edit', grantOnly: true, implies: 'hubs', hint: 'Can add and edit hubs and move advisors between hubs (includes viewing Hub Management)' },
   { id: 'hiring', label: 'Hiring' },

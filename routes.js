@@ -23,6 +23,7 @@ import productsVehicles from './api/products/vehicles.js';
 import usersData from './api/users/data.js';
 import utilizationData from './api/utilization/data.js';
 import utilizationSave from './api/utilization/save.js';
+import utilizationAttendance from './api/utilization/attendance.js';
 
 export const ROUTES = {
   'admin/audit': adminAudit,
@@ -46,4 +47,5 @@ export const ROUTES = {
   'users/data': usersData,
   'utilization/data': utilizationData,
   'utilization/save': utilizationSave,
+  'utilization/attendance': utilizationAttendance,
 };
