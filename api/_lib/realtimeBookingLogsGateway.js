@@ -11,7 +11,9 @@
  * The gateway has its own login: POST {base}{login path} with an employee id and password answers
  * { status: "SUCCESS", transactionId: "<token>", ... }, and every other call sends that transactionId as `Authorization: Bearer`.
  * This server logs in by itself with one shared account (REALTIME_BOOKING_LOGS_EMPLOYEE_ID / REALTIME_BOOKING_LOGS_PASSWORD, set on Cloud Run only), so the
- * password and the gateway token never reach a browser. The browser only ever calls this server, signed in with its Firebase token.
+ * password never reaches a browser. The Real-time list and booking timeline are called by the browser directly (the gateway allows
+ * the site through CORS): a signed-in person with the `bookings` permission gets the shared token from
+ * /api/bookings/realtimeGatewayToken (see `access`). The hub list is still read here, by this server.
  *
  *   - the token is kept in memory and reused until it is REALTIME_BOOKING_LOGS_TOKEN_TTL_MINUTES old (the gateway does not say how long it lives);
  *   - simultaneous callers share one login;
@@ -21,6 +23,8 @@
 
 const TIMEOUT_MS = 15_000;
 const DEFAULT_TTL_MINUTES = 10;
+/** A browser's "renew" request makes a new login only when the current token is at least this old. */
+const RENEW_AFTER_MS = 60_000;
 
 export class RealtimeBookingLogsError extends Error {
   constructor(message, status = 502) {
@@ -93,7 +97,7 @@ export function createRealtimeBookingLogsGateway({ env = process.env, fetchFn = 
       console.error(`Booking gateway login failed (HTTP ${res.status}).`);
       throw new RealtimeBookingLogsError('The booking service did not accept this server\'s login.');
     }
-    token = { value, expiresAt: now() + tokenTtlMs(env) };
+    token = { value, issuedAt: now(), expiresAt: now() + tokenTtlMs(env) };
     return token;
   }
 
@@ -138,8 +142,26 @@ export function createRealtimeBookingLogsGateway({ env = process.env, fetchFn = 
     return body;
   }
 
+  /**
+   * What a signed-in browser needs to call the gateway itself (Real-time list and booking timeline):
+   * { token, expiresAt, baseUrl, listPath, timelinePath }. It is the same shared token this server uses; the password is never
+   * included. `renew` (the browser got a 401) logs in again, but only when the token is at least RENEW_AFTER_MS old, so
+   * browsers cannot make the server log in again and again.
+   */
+  async function access({ renew = false } = {}) {
+    const settings = gatewaySettings(env);
+    if (settings.missing.length) {
+      console.error('Real-time booking logs settings missing or invalid:', settings.missing.join(', '));
+      throw new RealtimeBookingLogsError('The booking service is not configured on the server.', 500);
+    }
+    if (renew && token && now() - token.issuedAt >= RENEW_AFTER_MS) token = null;
+    const t = await currentToken();
+    return { token: t.value, expiresAt: t.expiresAt, baseUrl: settings.base, listPath: settings.list, timelinePath: settings.timeline };
+  }
+
   return {
     configured,
+    access,
     /** One page of the live booking logs: { content, totalElements, totalPages, ... }. */
     listLogs: (query) => get((s) => s.list, query),
     /** The full action timeline of one booking (`id` is already checked to be digits). */
