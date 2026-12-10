@@ -11,9 +11,9 @@
  * The gateway has its own login: POST {base}{login path} with an employee id and password answers
  * { status: "SUCCESS", transactionId: "<token>", ... }, and every other call sends that transactionId as `Authorization: Bearer`.
  * This server logs in by itself with one shared account (REALTIME_BOOKING_LOGS_EMPLOYEE_ID / REALTIME_BOOKING_LOGS_PASSWORD, set on Cloud Run only), so the
- * password never reaches a browser. The Real-time list and booking timeline are called by the browser directly (the gateway allows
- * the site through CORS): a signed-in person with the `bookings` permission gets the shared token from
- * /api/bookings/realtimeGatewayToken (see `access`). The hub list is still read here, by this server.
+ * password never reaches a browser. The Real-time list, booking timeline and hub list are called by the browser directly (the
+ * gateway allows the site through CORS): a signed-in person with the `bookings` permission gets the shared token and the
+ * addresses from /api/bookings/realtimeGatewayToken (see `access`).
  *
  *   - the token is kept in memory and reused until it is REALTIME_BOOKING_LOGS_TOKEN_TTL_MINUTES old (the gateway does not say how long it lives);
  *   - simultaneous callers share one login;
@@ -143,8 +143,8 @@ export function createRealtimeBookingLogsGateway({ env = process.env, fetchFn = 
   }
 
   /**
-   * What a signed-in browser needs to call the gateway itself (Real-time list and booking timeline):
-   * { token, expiresAt, baseUrl, listPath, timelinePath }. It is the same shared token this server uses; the password is never
+   * What a signed-in browser needs to call the gateway itself (Real-time list, booking timeline and hub list):
+   * { token, expiresAt, baseUrl, listPath, timelinePath, hubsPath }. It is the same shared token this server uses; the password is never
    * included. `renew` (the browser got a 401) logs in again, but only when the token is at least RENEW_AFTER_MS old, so
    * browsers cannot make the server log in again and again.
    */
@@ -156,7 +156,10 @@ export function createRealtimeBookingLogsGateway({ env = process.env, fetchFn = 
     }
     if (renew && token && now() - token.issuedAt >= RENEW_AFTER_MS) token = null;
     const t = await currentToken();
-    return { token: t.value, expiresAt: t.expiresAt, baseUrl: settings.base, listPath: settings.list, timelinePath: settings.timeline };
+    return {
+      token: t.value, expiresAt: t.expiresAt, baseUrl: settings.base,
+      listPath: settings.list, timelinePath: settings.timeline, hubsPath: settings.hubs, // hubsPath is '' when not set
+    };
   }
 
   return {
