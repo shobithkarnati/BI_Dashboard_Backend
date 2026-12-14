@@ -7,7 +7,7 @@ import adminUsers from './api/admin/users.js';
 import advisorData from './api/advisor/data.js';
 import advisorDistance from './api/advisor/distance.js';
 import bookings from './api/bookings/index.js';
-import bookingsRealtimeGatewayToken from './api/bookings/realtimeGatewayToken.js';
+import bookingsRealtimeGatewayLogin from './api/bookings/realtimeGatewayLogin.js';
 import hiringData from './api/hiring/data.js';
 import hiringSave from './api/hiring/save.js';
 import hubsData from './api/hubs/data.js';
@@ -32,7 +32,7 @@ export const ROUTES = {
   'advisor/data': advisorData,
   'advisor/distance': advisorDistance,
   bookings,
-  'bookings/realtimeGatewayToken': bookingsRealtimeGatewayToken,
+  'bookings/realtimeGatewayLogin': bookingsRealtimeGatewayLogin,
   'hiring/data': hiringData,
   'hiring/save': hiringSave,
   'hubs/data': hubsData,
