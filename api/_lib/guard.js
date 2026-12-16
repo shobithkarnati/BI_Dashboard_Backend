@@ -12,6 +12,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { send } from './respond.js';
 import { getEffectiveDashboards } from './access.js';
+import { canOpenPage } from '../../shared/dashboards.js';
 import { getAccessToken, firebaseServiceAccount, SCOPES } from './google.js';
 
 const ACCOUNT_CACHE_MS = 60_000;
@@ -144,10 +145,18 @@ export function createGuard(deps = {}) {
   const assertActive = deps.assertAccountActive || assertAccountActive;
   const env = deps.env || process.env;
   // Grants come from the admin database with DASHBOARD_ACCESS as fallback (access.js); a sync or async override is accepted for tests.
-  const allowed = deps.canAccess || (async (email, dashboard) => (await getEffectiveDashboards(email, env)).includes(dashboard));
+  // With `pages`, the account must also be able to open at least one of those pages of the dashboard (canOpenPage).
+  const allowed = deps.canAccess || (async (email, dashboard, pages) => {
+    const grants = await getEffectiveDashboards(email, env);
+    return pages ? pages.some((page) => canOpenPage(grants, dashboard, page)) : grants.includes(dashboard);
+  });
 
-  /** `dashboard` is required for data endpoints; null means "signed-in, active account" (permission lookup only). */
-  return async function guard(req, res, dashboard, { methods = ['GET'] } = {}) {
+  /**
+   * `dashboard` is required for data endpoints; null means "signed-in, active account" (permission lookup only).
+   * `page` (a page id or a list of them, see shared/dashboards.js) limits the endpoint to accounts that may open that
+   * page, or any one of the listed pages, of the dashboard.
+   */
+  return async function guard(req, res, dashboard, { methods = ['GET'], page } = {}) {
     if (!methods.includes(req.method)) {
       send(res, 405, { error: 'Method Not Allowed' });
       return null;
@@ -175,9 +184,10 @@ export function createGuard(deps = {}) {
       return null;
     }
 
-    if (dashboard && !(await allowed(claims.email, dashboard))) {
-      console.error(`Access denied: uid=${claims.uid} dashboard=${dashboard}`);
-      send(res, 403, { error: 'This account does not have access to this dashboard.' });
+    const pages = page ? [page].flat() : null;
+    if (dashboard && !(await allowed(claims.email, dashboard, pages))) {
+      console.error(`Access denied: uid=${claims.uid} dashboard=${dashboard}${pages ? ` page=${pages.join('|')}` : ''}`);
+      send(res, 403, { error: pages ? 'This account does not have access to this page.' : 'This account does not have access to this dashboard.' });
       return null;
     }
     return claims;

@@ -1,5 +1,5 @@
 /**
- * Live bookings (GET /api/bookings?type=live): one entry per booking for the Bookings dashboard's control-room
+ * Past bookings (GET /api/bookings?type=past, old name type=live): one entry per booking for the Bookings dashboard's Past Bookings
  * page, read from the zmater copy of the operational database (BQ_LIVE_DATASET), with the slot, the step trail,
  * and the advisors worked out here, at the moment of the request.
  *
@@ -17,7 +17,7 @@
 import { istToday } from './utilization.js';
 
 const HOUR = 3600_000;
-export const LIVE_WINDOW_DAYS = 45; // bookings from this many days ago up to any future date
+export const PAST_WINDOW_DAYS = 45; // bookings from this many days ago up to any future date
 export const MAX_BOOKINGS = 3000;
 const TABLE_MAX_BOOKINGS = 20000; // the prepared table is read whole; this only guards against a runaway table
 
@@ -82,7 +82,42 @@ export function parseSteps(raw, date) {
 const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
 const advisor = (id, name, kind) => (id === null || id === undefined ? null : { id: Number(id), name: String(name || '').trim() || `#${id}`, kind: kind === 'BWA' || kind === 'SCA' ? kind : null });
 
-/** A joined booking row (see liveQueries) plus its packages -> what the page gets. */
+const text = (v) => String(v ?? '').trim();
+
+/**
+ * The booking log actions (column booking_log_actions) as a list, oldest first: [{ action, label, actionAt, actor, details, value,
+ * sequence }]. The column may come as JSON text, a JSON value, or { actions: [...] }; anything unreadable gives [].
+ */
+export function parseActions(raw) {
+  let v = raw;
+  if (typeof v === 'string') {
+    try { v = JSON.parse(v); } catch { return []; }
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return []; } } // JSON text stored inside a JSON string
+  }
+  if (v && !Array.isArray(v) && Array.isArray(v.actions)) v = v.actions;
+  if (!Array.isArray(v)) return [];
+  const at = (a) => Date.parse(a?.actionAt ?? a?.action_at ?? '') || 0;
+  return v
+    .filter((a) => a && typeof a === 'object')
+    .map((a) => ({
+      action: text(a.action),
+      label: text(a.label),
+      actionAt: a.actionAt ?? a.action_at ?? null,
+      actor: a.actor ?? null,
+      details: Array.isArray(a.details) ? a.details : [],
+      value: a.value ?? null,
+      sequence: Number.isFinite(Number(a.sequence)) ? Number(a.sequence) : null,
+    }))
+    .sort((a, b) => ((a.sequence ?? 0) - (b.sequence ?? 0)) || (at(a) - at(b)));
+}
+
+/** The latest action as { action, label, at }, or null. */
+export function lastActionOf(actions) {
+  const last = actions.at(-1);
+  return last ? { action: last.action, label: last.label, at: last.actionAt ?? null } : null;
+}
+
+/** A joined booking row (see pastQueries) plus its packages -> what the page gets. */
 export function shapeBooking(r, { packages = [] } = {}) {
   const date = String(r.booking_date ?? '');
   const slot = parseSlot(r.booking_slot);
@@ -113,6 +148,10 @@ export function shapeBooking(r, { packages = [] } = {}) {
     pickup: advisor(r.technician_pick_up_id, r.pickup_name, r.pickup_type),
     drop: advisor(r.technician_drop_id, r.drop_name, r.drop_type),
     packages,
+    hub: r.hub_id === null || r.hub_id === undefined ? null : { id: Number(r.hub_id), name: text(r.hub_name) || `Hub ${r.hub_id}` },
+    cancel_reason: text(r.cancelled_reason),
+    last_action: lastActionOf(parseActions(r.booking_log_actions)),
+    amount_paid: r.amount_paid === null || r.amount_paid === undefined ? null : Number(r.amount_paid),
   };
 }
 
@@ -121,8 +160,8 @@ export function shapeBooking(r, { packages = [] } = {}) {
 const NAME_RE = /^[A-Za-z0-9_.-]+$/;
 
 /** The two queries. Columns are listed one by one on purpose (see the top of this file). */
-export function liveQueries(project, dataset) {
-  if (!NAME_RE.test(String(project)) || !NAME_RE.test(String(dataset))) throw new Error('The live bookings source is not set up correctly on the server.');
+export function pastQueries(project, dataset) {
+  if (!NAME_RE.test(String(project)) || !NAME_RE.test(String(dataset))) throw new Error('The past bookings source is not set up correctly on the server.');
   const t = (name) => `\`${project}.${dataset}.${name}\``;
   const window = `b.booking_date >= @from`;
   return {
@@ -152,9 +191,9 @@ ORDER BY bp.booking_package_details_id`,
 }
 
 /** Every booking in the window, shaped for the page. `q(sql, params, types)` is the read-only BigQuery helper. */
-export async function readLiveBookings({ q, project, dataset, now = Date.now() }) {
-  const sql = liveQueries(project, dataset);
-  const from = shiftDay(istToday(now), -LIVE_WINDOW_DAYS);
+export async function readPastFromDataset({ q, project, dataset, now = Date.now() }) {
+  const sql = pastQueries(project, dataset);
+  const from = shiftDay(istToday(now), -PAST_WINDOW_DAYS);
   const args = [{ from }, { from: 'DATE' }];
   const [rows, packageRows] = await Promise.all([q(sql.bookings, ...args), q(sql.packages, ...args)]);
 
@@ -178,14 +217,42 @@ export async function readLiveBookings({ q, project, dataset, now = Date.now() }
 
 // ---- reading from one prepared table ---------------------------------------------------------------------
 
+/** Columns the prepared table may or may not have yet: read only when it has them, so the page keeps working meanwhile. */
+const OPTIONAL = ['cancelled_reason', 'booking_log_actions', 'user_phone_number'];
+const COLUMNS_TTL_MS = 10 * 60_000;
+const columnCache = new Map(); // "project.dataset.table" -> { at, types: Map(column -> data type) }
+
+/** The table's optional columns that exist, with their BigQuery type: Map(name -> type). Read at most every 10 minutes. */
+export async function optionalColumns({ q, project, table, now = Date.now() }) {
+  const m = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(table ?? ''));
+  if (!NAME_RE.test(String(project)) || !m) throw new Error('The past bookings source is not set up correctly on the server.');
+  const key = `${project}.${table}`;
+  const hit = columnCache.get(key);
+  if (hit && now - hit.at < COLUMNS_TTL_MS) return hit.types;
+  const rows = await q(
+    `SELECT column_name, data_type FROM \`${project}.${m[1]}.INFORMATION_SCHEMA.COLUMNS\` WHERE table_name = @t AND column_name IN UNNEST(@cols)`,
+    { t: m[2], cols: OPTIONAL }, { t: 'STRING', cols: ['STRING'] },
+  );
+  const types = new Map(rows.map((r) => [r.column_name, String(r.data_type ?? '').toUpperCase()]));
+  columnCache.set(key, { at: now, types });
+  return types;
+}
+
+/** SQL for an optional column: as text (JSON and other non-text types are turned into JSON text), or NULL when it is missing. */
+function optionalSql(types, name, { group = false } = {}) {
+  if (!types?.has(name)) return `NULL AS ${name}`;
+  const col = group ? `ANY_VALUE(${name})` : name;
+  return types.get(name) === 'STRING' ? `${col} AS ${name}` : `TO_JSON_STRING(${col}) AS ${name}`;
+}
+
 /**
  * One row per booking from a prepared table (BQ_LIVE_TABLE, "dataset.table"), for example dashboard_data.Live_Bookings_Data.
  * That table has one row per booking package; it is grouped here so a booking with several packages or add-ons
  * counts once. Rows without a booking_id are ignored. Every booking is read, not just a recent window. The table has no city.
  */
-export function tableQuery(project, tableRef) {
+export function tableQuery(project, tableRef, types = new Map()) {
   const m = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(tableRef ?? ''));
-  if (!NAME_RE.test(String(project)) || !m) throw new Error('The live bookings source is not set up correctly on the server.');
+  if (!NAME_RE.test(String(project)) || !m) throw new Error('The past bookings source is not set up correctly on the server.');
   return `SELECT booking_id,
   ANY_VALUE(created_at) AS created_at, ANY_VALUE(booking_date) AS booking_date, ANY_VALUE(booking_type) AS booking_type,
   ANY_VALUE(status) AS status, ANY_VALUE(booking_slot) AS booking_slot, ANY_VALUE(technician_status) AS technician_status,
@@ -195,6 +262,9 @@ export function tableQuery(project, tableRef) {
   ANY_VALUE(\`Service Center Name\`) AS partner,
   ANY_VALUE(technician_pickup_id) AS technician_pick_up_id, ANY_VALUE(technician_pickup_name) AS pickup_name, ANY_VALUE(technician_pickup_type) AS pickup_type,
   ANY_VALUE(technician_drop_id) AS technician_drop_id, ANY_VALUE(technician_drop_name) AS drop_name, ANY_VALUE(technician_drop_type) AS drop_type,
+  ANY_VALUE(hub_id) AS hub_id, ANY_VALUE(hub_name) AS hub_name,
+  SUM(IF(payment_status = 'PAYMENT_SUCCESS', amount_paid, 0)) AS amount_paid,
+  ${optionalSql(types, 'cancelled_reason', { group: true })}, ${optionalSql(types, 'booking_log_actions', { group: true })},
   ARRAY_AGG(DISTINCT package_name IGNORE NULLS) AS packages
 FROM \`${project}.${m[1]}.${m[2]}\`
 WHERE booking_id IS NOT NULL
@@ -203,8 +273,8 @@ ORDER BY booking_date DESC, booking_id DESC
 LIMIT ${TABLE_MAX_BOOKINGS}`;
 }
 
-export async function readLiveFromTable({ q, project, table, now = Date.now() }) {
-  const sql = tableQuery(project, table);
+export async function readPastFromTable({ q, project, table, now = Date.now() }) {
+  const sql = tableQuery(project, table, await optionalColumns({ q, project, table, now }));
   const rows = await q(sql);
   const bookings = rows.map((row) => shapeBooking(row, {
     packages: (row.packages ?? []).map((n) => String(n).trim()).filter(Boolean)
@@ -215,14 +285,16 @@ export async function readLiveFromTable({ q, project, table, now = Date.now() })
 // ---- one booking in full (the booking page) --------------------------------------------------------------
 
 /** All rows of one booking from the prepared table, columns listed one by one. `table` is "dataset.table". */
-export function detailQuery(project, tableRef) {
+export function detailQuery(project, tableRef, types = new Map()) {
   const m = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(tableRef ?? ''));
-  if (!NAME_RE.test(String(project)) || !m) throw new Error('The live bookings source is not set up correctly on the server.');
+  if (!NAME_RE.test(String(project)) || !m) throw new Error('The past bookings source is not set up correctly on the server.');
   return `SELECT booking_id, created_at, booking_date, booking_type, status, booking_slot, technician_status, instant_booking_flag,
   user_id, name AS customer, model, make, registration_number, vehicle_type, service_center_id, \`Service Center Name\` AS partner,
   technician_pickup_id AS technician_pick_up_id, technician_pickup_name AS pickup_name, technician_pickup_type AS pickup_type,
   technician_drop_id, technician_drop_name AS drop_name, technician_drop_type AS drop_type,
-  is_base_or_Add_on AS kind, package_name, payment_status, amount_paid
+  is_base_or_Add_on AS kind, package_name, payment_status, amount_paid,
+  service_center_phone_number, hub_id, hub_name, hub_phone_number, technician_pickup_phone_number, technician_drop_phone_number,
+  ${optionalSql(types, 'cancelled_reason')}, ${optionalSql(types, 'booking_log_actions')}, ${optionalSql(types, 'user_phone_number')}
 FROM \`${project}.${m[1]}.${m[2]}\`
 WHERE booking_id = @id
 ORDER BY is_base_or_Add_on = 'Base' DESC, package_name`;
@@ -232,10 +304,10 @@ ORDER BY is_base_or_Add_on = 'Base' DESC, package_name`;
  * The booking page's data: the booking as on the board, its full step trail (ISO times, in the order stored) and one
  * line per package or add-on with its payment status and amount. Null when there is no such booking.
  */
-export async function readBookingDetail({ q, project, table, id, now = Date.now() }) {
+export async function readPastBooking({ q, project, table, id, now = Date.now() }) {
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n <= 0) return null;
-  const rows = await q(detailQuery(project, table), { id: n }, { id: 'INT64' });
+  const rows = await q(detailQuery(project, table, await optionalColumns({ q, project, table, now })), { id: n }, { id: 'INT64' });
   if (!rows.length) return null;
   const lines = rows.map((r) => ({
     package: String(r.package_name ?? '').trim(),
@@ -243,7 +315,15 @@ export async function readBookingDetail({ q, project, table, id, now = Date.now(
     payment_status: r.payment_status ?? '',
     amount: r.amount_paid === null || r.amount_paid === undefined ? null : Number(r.amount_paid),
   })).filter((l) => l.package);
-  const booking = shapeBooking(rows[0], { packages: [...new Set(lines.map((l) => l.package))] });
-  const steps = parseSteps(rows[0].technician_status, booking.booking_date).map((s) => ({ key: s.key, at: iso(s.at) }));
-  return { booking, steps, lines, generatedAt: new Date(now).toISOString() };
+  const r = rows[0];
+  const booking = shapeBooking(r, { packages: [...new Set(lines.map((l) => l.package))] });
+  booking.amount_paid = lines.filter((l) => l.payment_status === 'PAYMENT_SUCCESS').reduce((sum, l) => sum + (l.amount ?? 0), 0);
+  // Phone numbers only on the booking page, never on the board or the list.
+  booking.phones = {
+    customer: text(r.user_phone_number), partner: text(r.service_center_phone_number), hub: text(r.hub_phone_number),
+    pickup: text(r.technician_pickup_phone_number), drop: text(r.technician_drop_phone_number),
+  };
+  const steps = parseSteps(r.technician_status, booking.booking_date).map((s) => ({ key: s.key, at: iso(s.at) }));
+  const actions = parseActions(r.booking_log_actions);
+  return { booking, steps, lines, actions, generatedAt: new Date(now).toISOString() };
 }

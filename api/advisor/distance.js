@@ -25,7 +25,8 @@ export function parseCoordinatePair(value) {
 }
 
 export default async function handler(req, res) {
-  if (!(await guard(req, res, 'advisor'))) return;
+  // Only the Booking History page uses distances.
+  if (!(await guard(req, res, 'advisor', { page: 'bookingHistory' }))) return;
 
   const { origins, destinations } = req.query || {};
   if (origins === undefined || destinations === undefined) {

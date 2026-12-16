@@ -13,11 +13,12 @@
 
 // The dashboard list lives in shared/dashboards.js. `admin` is the user-management page:
 // "*" never includes it, it has to be granted by name.
-import { DASHBOARD_IDS, DATA_DASHBOARD_IDS } from '../../shared/dashboards.js';
+// DASHBOARDS here is every id a grant may hold: the dashboards and permissions, then the pages ("bookings/past").
+import { GRANT_IDS, DATA_DASHBOARD_IDS } from '../../shared/dashboards.js';
 
 export const AUTH_EMAIL_DOMAIN = 'bluewheel.app';
 export const DATA_DASHBOARDS = DATA_DASHBOARD_IDS;
-export const DASHBOARDS = DASHBOARD_IDS;
+export const DASHBOARDS = GRANT_IDS;
 
 export function normalizeIdentity(value) {
   const v = String(value || '').trim().toLowerCase();

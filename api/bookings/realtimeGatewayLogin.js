@@ -37,7 +37,7 @@ export function createLoginHandler({ guardFn = guard, gateway = realtimeBookingL
   const recent = (uid) => (failures.get(uid) || []).filter((t) => now() - t < FAILURE_WINDOW_MS);
 
   return async function handler(req, res) {
-    const claims = await guardFn(req, res, 'bookings', { methods: ['POST'] });
+    const claims = await guardFn(req, res, 'bookings', { methods: ['POST'], page: 'realtime' });
     if (!claims) return;
     const uid = String(claims.uid || claims.email || 'unknown');
 

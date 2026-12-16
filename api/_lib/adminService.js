@@ -10,6 +10,7 @@
  */
 
 import { DASHBOARDS, AUTH_EMAIL_DOMAIN, normalizeIdentity, getDashboards } from './authorize.js';
+import { withoutOrphanPages } from '../../shared/dashboards.js';
 import { mergeGrants } from './access.js';
 import { forgetAccount as forgetCachedAccount } from './guard.js';
 import { logChange } from './changeLog.js';
@@ -22,12 +23,15 @@ export class AdminError extends Error {
   }
 }
 
-/** A list of known dashboard ids, de-duplicated and in canonical order. "*" is not accepted from the page. */
+/**
+ * A list of known dashboard and page ids ("bookings/past"), de-duplicated and in canonical order. "*" is not accepted
+ * from the page. A page whose dashboard is not in the list is dropped, so unticking a dashboard also removes its pages.
+ */
 export function parseDashboards(value) {
   if (!Array.isArray(value) || value.some((d) => typeof d !== 'string' || !DASHBOARDS.includes(d))) {
     throw new AdminError('Dashboards must be a list of valid dashboard ids.');
   }
-  return DASHBOARDS.filter((d) => value.includes(d));
+  return withoutOrphanPages(DASHBOARDS.filter((d) => value.includes(d)));
 }
 
 /** How an account is shown: the User ID for `@bluewheel.app` accounts, otherwise the full email. */
