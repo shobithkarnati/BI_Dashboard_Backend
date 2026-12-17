@@ -69,7 +69,7 @@ export const COLUMNS = [
   'is_membership_booking', 'is_base_or_Add_on',
   'technician_pickup_type', 'technician_pickup_id', 'technician_pickup_name',
   'technician_drop_type', 'technician_drop_id', 'technician_drop_name',
-  'amount_paid', 'booking_status', 'reject_reason', 'refund_status', 'refund_amount',
+  'amount_paid', 'cart_amount_paid', 'booking_status', 'reject_reason', 'refund_status', 'refund_amount',
 ];
 
 /** One BigQuery REST cell (a string or null) to a JSON-friendly string. TIMESTAMP -> ISO-8601. */

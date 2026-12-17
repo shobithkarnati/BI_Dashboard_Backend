@@ -317,9 +317,10 @@ export function tableQuery(project, tableRef, types = new Map()) {
   ANY_VALUE(technician_pickup_id) AS technician_pick_up_id, ANY_VALUE(technician_pickup_name) AS pickup_name, ANY_VALUE(technician_pickup_type) AS pickup_type,
   ANY_VALUE(technician_drop_id) AS technician_drop_id, ANY_VALUE(technician_drop_name) AS drop_name, ANY_VALUE(technician_drop_type) AS drop_type,
   ANY_VALUE(hub_id) AS hub_id, ANY_VALUE(hub_name) AS hub_name,
-  SUM(IF(payment_status = 'PAYMENT_SUCCESS', amount_paid, 0)) AS amount_paid,
+  SUM(IF(payment_status = 'PAYMENT_SUCCESS', amount_paid, 0))
+    - IF(COUNTIF(is_base_or_Add_on = 'Base') > 0, SUM(IF(payment_status = 'PAYMENT_SUCCESS' AND package_name = 'MBF', amount_paid, 0)), 0) AS amount_paid,
   ${optionalSql(types, 'cancelled_reason', { group: true })}, ${optionalSql(types, 'booking_log_actions', { group: true })},
-  ARRAY_AGG(DISTINCT package_name IGNORE NULLS) AS packages
+  ARRAY_AGG(DISTINCT IF(IFNULL(is_base_or_Add_on, 'Base') IN ('Fee', 'GST'), NULL, package_name) IGNORE NULLS) AS packages
 FROM \`${project}.${m[1]}.${m[2]}\`
 WHERE booking_id IS NOT NULL
 GROUP BY booking_id
@@ -351,13 +352,18 @@ export function detailQuery(project, tableRef, types = new Map()) {
   ${optionalSql(types, 'cancelled_reason')}, ${optionalSql(types, 'booking_log_actions')}, ${optionalSql(types, 'user_phone_number')}
 FROM \`${project}.${m[1]}.${m[2]}\`
 WHERE booking_id = @id
-ORDER BY is_base_or_Add_on = 'Base' DESC, package_name`;
+ORDER BY CASE is_base_or_Add_on WHEN 'Base' THEN 0 WHEN 'Add_on' THEN 1 WHEN 'Fee' THEN 2 WHEN 'GST' THEN 3 ELSE 4 END, package_name`;
 }
 
 /**
  * The booking page's data: the booking as on the board, its full step trail (ISO times, in the order stored) and one
  * line per package or add-on with its payment status and amount. Null when there is no such booking.
  */
+/** Line kinds in is_base_or_Add_on: services (Base, Add_on) and charges (Fee, GST), which are not packages. */
+const LINE_KINDS = ['Base', 'Add_on', 'Fee', 'GST'];
+const CHARGE_KINDS = ['Fee', 'GST'];
+// The MBF fee is not counted when the booking has a base package (on the booking page and in the list's amount paid).
+
 export async function readPastBooking({ q, project, table, id, now = Date.now() }) {
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n <= 0) return null;
@@ -365,12 +371,12 @@ export async function readPastBooking({ q, project, table, id, now = Date.now() 
   if (!rows.length) return null;
   const lines = rows.map((r) => ({
     package: String(r.package_name ?? '').trim(),
-    kind: r.kind === 'Add_on' ? 'Add_on' : 'Base',
+    kind: LINE_KINDS.includes(r.kind) ? r.kind : 'Base',
     payment_status: r.payment_status ?? '',
     amount: r.amount_paid === null || r.amount_paid === undefined ? null : Number(r.amount_paid),
-  })).filter((l) => l.package);
+  })).filter((l, _, all) => l.package && !(l.package === 'MBF' && all.some((x) => x.kind === 'Base')));
   const r = rows[0];
-  const booking = shapeBooking(r, { packages: [...new Set(lines.map((l) => l.package))] });
+  const booking = shapeBooking(r, { packages: [...new Set(lines.filter((l) => !CHARGE_KINDS.includes(l.kind)).map((l) => l.package))] });
   booking.amount_paid = lines.filter((l) => l.payment_status === 'PAYMENT_SUCCESS').reduce((sum, l) => sum + (l.amount ?? 0), 0);
   // Phone numbers only on the booking page, never on the board or the list.
   booking.phones = {
