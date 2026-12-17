@@ -84,11 +84,60 @@ const advisor = (id, name, kind) => (id === null || id === undefined ? null : { 
 
 const text = (v) => String(v ?? '').trim();
 
+/** Readable names of the booking log actions, the same words the booking-log gateway uses (Real-time page). */
+const ACTION_LABELS = {
+  BOOKING_CREATED: 'Booking created', BOOKING_ACCEPTED: 'Booking accepted', HUB_BOOKING_ACCEPTED: 'Accepted by hub',
+  ADVISOR_ASSIGNED: 'Advisor assigned', ADVISOR_UPDATED: 'Advisor changed', ADVISOR_STATUS_UPDATED: 'Advisor status updated',
+  BOOKING_STATUS_UPDATED: 'Booking status updated', BOOKING_CANCELLED: 'Booking cancelled', BOOKING_AUTO_CANCELLED: 'Booking auto-cancelled',
+  BOOKING_RESCHEDULED: 'Booking rescheduled', ADDON_SERVICE_ADDED: 'Add-on service added',
+  ADDON_SERVICE_CUSTOMER_ACCEPTED: 'Add-on accepted by customer', ADDON_SERVICE_CUSTOMER_REJECTED: 'Add-on rejected by customer',
+  ADDON_PAYMENT_INITIATED: 'Add-on payment started', PAYMENT_COLLECTED: 'Payment collected',
+  BOOKING_REVIEWED: 'Review submitted', BOOKING_REVIEW_REPLIED: 'Review replied', BOOKING_REVIEW_UPDATED: 'Review updated',
+};
+const legText = (leg) => ({ PICKUP: 'Pickup', DROP: 'Drop', BOTH: 'Pickup and drop' }[text(leg).toUpperCase()] || '');
+const rupees = (n) => (Number.isFinite(Number(n)) ? `₹${Number(n).toLocaleString('en-IN')}` : '');
+
+/**
+ * The label and detail lines of one raw action from BigQuery, worded like the gateway's: the table keeps only the action code and a
+ * raw `value` ({ leg, technicianId }, a status code, { amount }, { packages: [{ packageDetailsId }] }, a reason). `names` turns ids
+ * into names: { technicians: Map<id, name>, packages: Map<id, name> }; an unknown id shows as "#id". An OTP's value is never sent.
+ */
+export function describeAction(action, value, names = {}) {
+  const code = text(action).toUpperCase();
+  const v = value && typeof value === 'object' ? value : text(value);
+  const details = [];
+  let label = ACTION_LABELS[code] || '';
+  const techName = (id) => names.technicians?.get(String(id)) || (id === undefined || id === null || id === '' ? '' : `#${id}`);
+  const pkgName = (id) => names.packages?.get(String(id)) || `#${id}`;
+
+  if (code === 'ADVISOR_ASSIGNED' || code === 'ADVISOR_UPDATED') {
+    if (legText(v.leg)) details.push({ label: 'Leg', value: legText(v.leg) });
+    if (techName(v.technicianId)) details.push({ label: 'Advisor', value: techName(v.technicianId) });
+  } else if (code === 'ADVISOR_STATUS_UPDATED' || code === 'BOOKING_STATUS_UPDATED') {
+    if (typeof v === 'string' && v) details.push({ label: 'Status', value: v });
+    if (code === 'BOOKING_STATUS_UPDATED' && v === 'BOOKINGCOMPLETE') label = 'Booking completed';
+  } else if (code === 'BOOKING_OTP_GENERATED' || code === 'BOOKING_OTP_VERIFIED') {
+    // The value is the leg (PICKUP / DROP), never the OTP itself; it only names the action.
+    const leg = typeof v === 'string' ? legText(v) : '';
+    label = `${leg ? `${leg} ` : 'Booking '}OTP ${code.endsWith('VERIFIED') ? 'verified' : 'generated'}`;
+  } else if (code === 'BOOKING_CANCELLED' || code === 'BOOKING_AUTO_CANCELLED') {
+    if (typeof v === 'string' && v) details.push({ label: 'Reason', value: v });
+  } else if (code === 'PAYMENT_COLLECTED' || code === 'ADDON_PAYMENT_INITIATED') {
+    if (rupees(v.amount)) details.push({ label: 'Amount', value: rupees(v.amount) });
+  } else if (code.startsWith('ADDON_SERVICE_')) {
+    const list = (Array.isArray(v.packages) ? v.packages : []).map((p) => (p && typeof p === 'object' ? p.packageDetailsId : p)).filter((x) => x !== undefined && x !== null);
+    if (list.length) details.push({ label: 'Packages', value: list.map(pkgName).join(', ') });
+  }
+  return { label, details };
+}
+
 /**
  * The booking log actions (column booking_log_actions) as a list, oldest first: [{ action, label, actionAt, actor, details, value,
  * sequence }]. The column may come as JSON text, a JSON value, or { actions: [...] }; anything unreadable gives [].
+ * Actions without the gateway's label and details (the BigQuery table has only action, action_at, actor and value) get them from
+ * describeAction, so the Past booking page reads like the Real-time one. `names` as in describeAction. `value` is not sent on.
  */
-export function parseActions(raw) {
+export function parseActions(raw, names = {}) {
   let v = raw;
   if (typeof v === 'string') {
     try { v = JSON.parse(v); } catch { return []; }
@@ -99,15 +148,20 @@ export function parseActions(raw) {
   const at = (a) => Date.parse(a?.actionAt ?? a?.action_at ?? '') || 0;
   return v
     .filter((a) => a && typeof a === 'object')
-    .map((a) => ({
-      action: text(a.action),
-      label: text(a.label),
-      actionAt: a.actionAt ?? a.action_at ?? null,
-      actor: a.actor ?? null,
-      details: Array.isArray(a.details) ? a.details : [],
-      value: a.value ?? null,
-      sequence: Number.isFinite(Number(a.sequence)) ? Number(a.sequence) : null,
-    }))
+    .map((a) => {
+      const made = describeAction(a.action, a.value, names);
+      const given = Array.isArray(a.details) ? a.details : [];
+      return {
+        action: text(a.action),
+        label: text(a.label) || made.label,
+        actionAt: a.actionAt ?? a.action_at ?? null,
+        actor: a.actor ?? null,
+        details: given.length ? given : made.details,
+        sequence: Number.isFinite(Number(a.sequence)) ? Number(a.sequence) : null,
+        // The cancel reason is read from here (Real-time page rule); other raw values stay on the server.
+        ...(/CANCELLED$/.test(text(a.action)) && typeof a.value === 'string' ? { value: a.value } : {}),
+      };
+    })
     .sort((a, b) => ((a.sequence ?? 0) - (b.sequence ?? 0)) || (at(a) - at(b)));
 }
 
@@ -292,7 +346,7 @@ export function detailQuery(project, tableRef, types = new Map()) {
   user_id, name AS customer, model, make, registration_number, vehicle_type, service_center_id, \`Service Center Name\` AS partner,
   technician_pickup_id AS technician_pick_up_id, technician_pickup_name AS pickup_name, technician_pickup_type AS pickup_type,
   technician_drop_id, technician_drop_name AS drop_name, technician_drop_type AS drop_type,
-  is_base_or_Add_on AS kind, package_name, payment_status, amount_paid,
+  is_base_or_Add_on AS kind, package_details_id, package_name, payment_status, amount_paid,
   service_center_phone_number, hub_id, hub_name, hub_phone_number, technician_pickup_phone_number, technician_drop_phone_number,
   ${optionalSql(types, 'cancelled_reason')}, ${optionalSql(types, 'booking_log_actions')}, ${optionalSql(types, 'user_phone_number')}
 FROM \`${project}.${m[1]}.${m[2]}\`
@@ -324,6 +378,13 @@ export async function readPastBooking({ q, project, table, id, now = Date.now() 
     pickup: text(r.technician_pickup_phone_number), drop: text(r.technician_drop_phone_number),
   };
   const steps = parseSteps(r.technician_status, booking.booking_date).map((s) => ({ key: s.key, at: iso(s.at) }));
-  const actions = parseActions(r.booking_log_actions);
+  // Ids in the actions turned into names: the booking's own pickup and drop advisors, and its packages.
+  const technicians = new Map();
+  [[r.technician_pick_up_id, r.pickup_name], [r.technician_drop_id, r.drop_name]].forEach(([tid, nm]) => {
+    if (tid !== null && tid !== undefined && text(nm)) technicians.set(String(tid), text(nm));
+  });
+  const packages = new Map(rows.filter((x) => x.package_details_id !== null && x.package_details_id !== undefined && text(x.package_name))
+    .map((x) => [String(x.package_details_id), text(x.package_name)]));
+  const actions = parseActions(r.booking_log_actions, { technicians, packages });
   return { booking, steps, lines, actions, generatedAt: new Date(now).toISOString() };
 }
