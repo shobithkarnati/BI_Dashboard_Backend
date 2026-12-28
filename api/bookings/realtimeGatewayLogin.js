@@ -3,7 +3,7 @@
  *
  * The Real-time bookings pages ask each person for their OWN booking-gateway employee id and password. This endpoint signs that
  * person in to the gateway (see loginAs in api/_lib/realtimeBookingLogsGateway.js) and answers what their browser needs to read the
- * list, timeline and hubs from the gateway itself: { token, expiresAt, employeeId, baseUrl, listPath, timelinePath, hubsPath }.
+ * list, timeline and hubs from the gateway itself: { token, expiresAt, employeeId, baseUrl, listPath, timelinePath, hubsPath, bookingPath }.
  *
  *   - needs a signed-in dashboard user with the `bookings` permission (the same guard as every data endpoint);
  *   - the password is passed on to the gateway only: never stored, cached or logged (nor is the token);
