@@ -9,6 +9,11 @@
  *                            one row: entity booking:<id>, field advisor_pickup / advisor_drop, new value { id, name }
  *   action 'ADD_SERVICES'    { bookingId, services: [{ packageId, packageName, labourCost, partsCost }] }   (1-50 services)
  *                            one row per service: entity booking:<id>, field service, op ADD, new value the service
+ *   action 'TRANSFER_BOOKING' { bookingId, fromServiceCenterId?, fromServiceCenterName?, toServiceCenterId, toServiceCenterName?,
+ *                              reason, description?, bookingType?, creditType?, eligibleCredit?, vehicleMovable?,
+ *                              userLocationId?, technicianId?, amountPaid? }
+ *                            one row: entity booking:<id>, field service_center, old value { id, name }, new value { id, name, ... },
+ *                            reason = the transfer reason (and description)
  *   employeeId               the person's gateway employee id (shown in the label next to who did it)
  *
  *   - needs a signed-in dashboard user with the `bookings` permission (the same guard as the gateway sign-in); `changed_by` is that
@@ -75,6 +80,41 @@ export function changeEntries(body, by) {
       });
     }
     return entries;
+  }
+
+  if (body?.action === 'TRANSFER_BOOKING') {
+    const toId = text(body.toServiceCenterId, 30);
+    const reason = text(body.reason, 60);
+    if (!/^\d{1,12}$/.test(toId) || !reason) return null;
+    const toName = text(body.toServiceCenterName, 200);
+    const fromId = text(body.fromServiceCenterId, 30);
+    const fromName = text(body.fromServiceCenterName, 200);
+    const description = text(body.description, 500);
+    const credit = Number(body.eligibleCredit);
+    const paid = body.amountPaid == null || body.amountPaid === '' ? NaN : Number(body.amountPaid);
+    return [{
+      by,
+      entityType: 'booking',
+      entityId: bookingId,
+      field: 'service_center',
+      op: 'SET',
+      oldValue: fromId || fromName ? { id: fromId || null, name: fromName || null } : null,
+      newValue: {
+        id: toId,
+        name: toName || null,
+        bookingType: text(body.bookingType, 30) || null,
+        creditType: text(body.creditType, 30) || null,
+        eligibleCredit: Number.isFinite(credit) ? credit : null,
+        amountPaid: Number.isFinite(paid) ? paid : null,
+        vehicleMovable: typeof body.vehicleMovable === 'boolean' ? body.vehicleMovable : null,
+        userLocationId: text(body.userLocationId, 30) || null,
+        technicianId: text(body.technicianId, 30) || null,
+        description: description || null,
+      },
+      reason: description ? `${reason}: ${description}` : reason,
+      label: `Requested transfer of booking ${bookingId} from ${fromName || (fromId ? `service center ${fromId}` : 'its service center')} `
+        + `to ${toName || `service center ${toId}`} (${reason})${via}`,
+    }];
   }
 
   return null;

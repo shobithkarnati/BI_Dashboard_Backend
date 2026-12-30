@@ -17,6 +17,8 @@
  *   REALTIME_BOOKING_LOGS_MODIFY_PATH             e.g. /bookings/{id}/modify (optional, needs {id})
  *   REALTIME_BOOKING_LOGS_SC_HISTORY_PATH         e.g. /bookings/service-centers/{id}/booking-history (optional, needs {id})
  *   REALTIME_BOOKING_LOGS_PACKAGES_PATH           e.g. /service-centers/packages (optional)
+ *   REALTIME_BOOKING_LOGS_TRANSFER_PATH           e.g. /bookings/transfer/{id}/create: service centre transfer, POST (optional, needs {id})
+ *   REALTIME_BOOKING_LOGS_SC_SEARCH_PATH          service centres near a point, POST { latitude, longitude, serviceCenterCategory } (optional)
  *   REALTIME_BOOKING_LOGS_WS_TECH_LOCATION_PATH   e.g. /soc/ws-technician (optional)
  *   REALTIME_BOOKING_LOGS_WS_TECH_LOCATION_TOPIC  e.g. /topic/cso/technician-location (optional)
  *   REALTIME_BOOKING_LOGS_TOKEN_TTL_MINUTES  how long a login is used before the person is asked to sign in again (1-60, default 10)
@@ -72,6 +74,9 @@ export function gatewaySettings(env = process.env) {
   const scHistoryRaw = pathOf(env.REALTIME_BOOKING_LOGS_SC_HISTORY_PATH);
   const scHistory = scHistoryRaw.includes('{id}') ? scHistoryRaw : '';
   const packages = pathOf(env.REALTIME_BOOKING_LOGS_PACKAGES_PATH);
+  const transferRaw = pathOf(env.REALTIME_BOOKING_LOGS_TRANSFER_PATH);
+  const transfer = transferRaw.includes('{id}') ? transferRaw : '';
+  const scSearch = pathOf(env.REALTIME_BOOKING_LOGS_SC_SEARCH_PATH);
   const wsTechLocationPath = pathOf(env.REALTIME_BOOKING_LOGS_WS_TECH_LOCATION_PATH);
   const wsTechLocationTopic = pathOf(env.REALTIME_BOOKING_LOGS_WS_TECH_LOCATION_TOPIC);
   const missing = [];
@@ -81,7 +86,7 @@ export function gatewaySettings(env = process.env) {
   if (!timeline || !timeline.includes('{id}')) missing.push('REALTIME_BOOKING_LOGS_TIMELINE_PATH');
   return {
     base, login, list, timeline, hubs, booking,
-    csoList, assign, nearby, assignedAdvisors, advisorBookings, modify, scHistory, packages,
+    csoList, assign, nearby, assignedAdvisors, advisorBookings, modify, scHistory, packages, transfer, scSearch,
     wsTechLocationPath, wsTechLocationTopic,
     missing,
   };
@@ -138,6 +143,8 @@ export function createRealtimeBookingLogsGateway({ env = process.env, fetchFn = 
         modifyPath: settings.modify,
         scHistoryPath: settings.scHistory,
         packagesPath: settings.packages,
+        transferPath: settings.transfer,
+        scSearchPath: settings.scSearch,
         wsTechLocationPath: settings.wsTechLocationPath,
         wsTechLocationTopic: settings.wsTechLocationTopic,
       };
